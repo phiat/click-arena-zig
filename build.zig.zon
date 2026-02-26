@@ -1,0 +1,20 @@
+.{
+    .name = .click_arena,
+    .version = "0.1.0",
+    .fingerprint = 0x5914bf776f3494a9,
+    .minimum_zig_version = "0.15.0",
+    .dependencies = .{
+        .raylib_zig = .{
+            .url = "git+https://github.com/raylib-zig/raylib-zig#devel",
+            .hash = "raylib_zig-5.6.0-dev-KE8REENOBQC-m5nK7M2b5aKSIubJPbPLUYcRhT7aT3RN",
+        },
+        .spacetimedb_zig = .{
+            .path = "../spacetimedb-zig",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+    },
+}
