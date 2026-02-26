@@ -31,6 +31,15 @@ pub var cached_bonus_count: usize = 0;
 pub var g_allocator: std.mem.Allocator = undefined;
 pub var g_client: *stdb.client.SpacetimeClient = undefined;
 
+// Persistent RNG (seeded once at init)
+pub var rng: std.Random.DefaultPrng = undefined;
+
+pub fn initRng() void {
+    var seed_bytes: [8]u8 = undefined;
+    std.crypto.random.bytes(&seed_bytes);
+    rng = std.Random.DefaultPrng.init(@bitCast(seed_bytes));
+}
+
 // ── SpacetimeDB Callbacks ──
 
 pub const handler_vtable = stdb.client.EventHandler.VTable{
@@ -64,7 +73,6 @@ pub fn generateSessionId() void {
 }
 
 pub fn resetBonusTimer() void {
-    var rng = std.Random.DefaultPrng.init(@intCast(std.time.milliTimestamp()));
     bonus_spawn_interval = 30.0 + @as(f32, @floatFromInt(rng.random().intRangeAtMost(u32, 0, 60)));
     bonus_spawn_timer = 0;
 }
@@ -76,17 +84,16 @@ pub fn positionIndex(name: []const u8) ?usize {
     return null;
 }
 
-fn freePosition() ?usize {
+fn freePositionIdx() ?usize {
     var taken = [_]bool{false} ** 6;
     for (cached_bonuses[0..cached_bonus_count]) |b| {
-        if (positionIndex(b.position)) |idx| taken[idx] = true;
+        taken[b.position_idx] = true;
     }
     var free_count: usize = 0;
     for (taken) |t| {
         if (!t) free_count += 1;
     }
     if (free_count == 0) return null;
-    var rng = std.Random.DefaultPrng.init(@intCast(std.time.milliTimestamp()));
     var pick = rng.random().intRangeAtMost(usize, 0, free_count - 1);
     for (taken, 0..) |t, i| {
         if (!t) {
@@ -98,7 +105,7 @@ fn freePosition() ?usize {
 }
 
 pub fn callSpawnBonus() void {
-    const idx = freePosition() orelse return;
+    const idx = freePositionIdx() orelse return;
     const pos_name = c.bonus_position_names[idx];
 
     _ = g_client.callReducer("spawn_bonus", &.{
@@ -121,29 +128,38 @@ pub fn callClaimBonus(bonus_id: u64) void {
 }
 
 pub fn refreshCache() void {
-    // Players
+    // Players — getAll allocates a slice we must free
     const rows = g_client.getAll("player") catch &.{};
+    defer if (rows.len > 0) g_allocator.free(rows);
+
     cached_player_count = 0;
     for (rows) |row| {
         if (cached_player_count >= cached_players.len) break;
         const name_val = row.get("name") orelse continue;
         const score_val = row.get("score") orelse continue;
-        cached_players[cached_player_count] = .{
-            .name = switch (name_val) {
-                .string => |s| s,
-                else => "?",
-            },
-            .score = switch (score_val) {
-                .u64 => |v| v,
-                else => 0,
-            },
+
+        // Copy name into owned buffer
+        const name_slice = switch (name_val) {
+            .string => |s| s,
+            else => "?",
         };
+        var player: c.Player = .{};
+        const len = @min(name_slice.len, player.name_buf.len);
+        @memcpy(player.name_buf[0..len], name_slice[0..len]);
+        player.name_len = len;
+        player.score = switch (score_val) {
+            .u64 => |v| v,
+            else => 0,
+        };
+        cached_players[cached_player_count] = player;
         cached_player_count += 1;
     }
     sortPlayers();
 
     // Bonuses — detect vanished ones for animation
     const bonus_rows = g_client.getAll("bonus") catch &.{};
+    defer if (bonus_rows.len > 0) g_allocator.free(bonus_rows);
+
     var new_bonuses: [6]c.Bonus = undefined;
     var new_count: usize = 0;
     for (bonus_rows) |row| {
@@ -151,15 +167,18 @@ pub fn refreshCache() void {
         const id_val = row.get("id") orelse continue;
         const pos_val = row.get("position") orelse continue;
         const pts_val = row.get("points") orelse continue;
+
+        // Resolve position string to index (owned, no borrowed slice)
+        const pos_str = switch (pos_val) {
+            .string => |s| s,
+            else => "top-left",
+        };
         new_bonuses[new_count] = .{
             .id = switch (id_val) {
                 .u64 => |v| v,
                 else => 0,
             },
-            .position = switch (pos_val) {
-                .string => |s| s,
-                else => "top-left",
-            },
+            .position_idx = positionIndex(pos_str) orelse 0,
             .points = switch (pts_val) {
                 .u64 => |v| v,
                 else => 10,
@@ -178,15 +197,13 @@ pub fn refreshCache() void {
             }
         }
         if (!found) {
-            if (positionIndex(old_b.position)) |pidx| {
-                if (popping_count < popping.len) {
-                    popping[popping_count] = .{
-                        .position_idx = pidx,
-                        .timer = 0.8,
-                        .points = old_b.points,
-                    };
-                    popping_count += 1;
-                }
+            if (popping_count < popping.len) {
+                popping[popping_count] = .{
+                    .position_idx = old_b.position_idx,
+                    .timer = 0.8,
+                    .points = old_b.points,
+                };
+                popping_count += 1;
             }
         }
     }
@@ -233,11 +250,10 @@ pub fn handleClick() void {
         return;
     };
 
-    click_count += 1;
+    click_count +%= 1;
 
     // 10% chance every 20 clicks to spawn a bonus
     if (click_count % 20 == 0 and cached_bonus_count < 6) {
-        var rng = std.Random.DefaultPrng.init(@intCast(std.time.milliTimestamp()));
         if (rng.random().float(f32) < 0.1) {
             callSpawnBonus();
         }

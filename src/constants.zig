@@ -1,3 +1,4 @@
+const std = @import("std");
 const rl = @import("raylib");
 
 // ── Layout ──
@@ -45,14 +46,19 @@ pub const bonus_points_value = 10;
 pub const Screen = enum { connecting, join, play };
 
 pub const Player = struct {
-    name: []const u8,
-    score: u64,
+    name_buf: [32]u8 = std.mem.zeroes([32]u8),
+    name_len: usize = 0,
+    score: u64 = 0,
+
+    pub fn name(self: *const Player) []const u8 {
+        return self.name_buf[0..self.name_len];
+    }
 };
 
 pub const Bonus = struct {
-    id: u64,
-    position: []const u8,
-    points: u64,
+    id: u64 = 0,
+    position_idx: usize = 0, // index into bonus_positions/bonus_position_names
+    points: u64 = 0,
 };
 
 pub const PoppingBonus = struct {

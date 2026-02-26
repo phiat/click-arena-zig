@@ -11,6 +11,7 @@ pub fn main() !void {
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
     game.g_allocator = allocator;
+    game.initRng();
 
     // SpacetimeDB setup
     var dummy: u8 = 0;

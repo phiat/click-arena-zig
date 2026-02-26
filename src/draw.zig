@@ -10,13 +10,20 @@ pub fn drawTextCentered(text: [:0]const u8, y: i32, size: i32, color: rl.Color) 
     rl.drawText(text, c.center_x - @divTrunc(w, 2), y, size, color);
 }
 
+// Ring of format buffers to avoid aliasing within a single frame
+const FmtBufCount = 8;
+const FmtBufEntry = struct {
+    buf: [256:0]u8 = std.mem.zeroes([256:0]u8),
+};
+var fmt_bufs: [FmtBufCount]FmtBufEntry = [_]FmtBufEntry{.{}} ** FmtBufCount;
+var fmt_buf_idx: usize = 0;
+
 pub fn fmtBuf(comptime fmt: []const u8, args: anytype) [:0]const u8 {
-    const S = struct {
-        var buf: [256:0]u8 = std.mem.zeroes([256:0]u8);
-    };
-    @memset(&S.buf, 0);
-    _ = std.fmt.bufPrint(&S.buf, fmt, args) catch {};
-    return &S.buf;
+    const idx = fmt_buf_idx;
+    fmt_buf_idx = (fmt_buf_idx + 1) % FmtBufCount;
+    @memset(&fmt_bufs[idx].buf, 0);
+    _ = std.fmt.bufPrint(&fmt_bufs[idx].buf, fmt, args) catch {};
+    return &fmt_bufs[idx].buf;
 }
 
 // ── Screens ──
@@ -124,8 +131,7 @@ pub fn drawPlayScreen(dt: f32) void {
 
     // ── Bonus buttons ──
     for (game.cached_bonuses[0..game.cached_bonus_count]) |bonus| {
-        const pidx = game.positionIndex(bonus.position) orelse continue;
-        const pos = c.bonus_positions[pidx];
+        const pos = c.bonus_positions[bonus.position_idx];
         const bx = c.center_x + pos.x;
         const by = c.click_btn_y + pos.y;
 
@@ -152,8 +158,7 @@ pub fn drawPlayScreen(dt: f32) void {
     // ── Bonus spawn timer ──
     game.bonus_spawn_timer += dt;
     if (game.bonus_spawn_timer >= game.bonus_spawn_interval and game.cached_bonus_count < 6) {
-        var rng = std.Random.DefaultPrng.init(@intCast(std.time.milliTimestamp()));
-        if (rng.random().float(f32) < 0.5) {
+        if (game.rng.random().float(f32) < 0.5) {
             game.callSpawnBonus();
         }
         game.resetBonusTimer();
@@ -240,9 +245,10 @@ fn drawLeaderboard() void {
             const rank_str = fmtBuf("{d}.", .{rank + 1});
             rl.drawText(rank_str, board_x, y, 16, c.text_dim);
 
+            // Player name — owned buffer, safe to use directly
             var pname: [20:0]u8 = std.mem.zeroes([20:0]u8);
-            const plen = @min(player.name.len, 19);
-            @memcpy(pname[0..plen], player.name[0..plen]);
+            const plen = @min(player.name_len, 19);
+            @memcpy(pname[0..plen], player.name_buf[0..plen]);
             rl.drawText(&pname, board_x + 30, y, 16, c.text_light);
 
             const score_str = fmtBuf("{d}", .{player.score});
