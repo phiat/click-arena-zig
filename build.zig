@@ -45,6 +45,28 @@ pub fn build(b: *std.Build) void {
     const run_step = b.step("run", "Run Click Arena");
     run_step.dependOn(&run_cmd.step);
 
+    // Zigcheck dependency
+    const zigcheck_dep = b.dependency("zigcheck", .{
+        .target = target,
+        .optimize = optimize,
+    });
+    const zigcheck = zigcheck_dep.module("zigcheck");
+
+    // Tests
+    const tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/tests.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "zigcheck", .module = zigcheck },
+            },
+        }),
+    });
+    const run_tests = b.addRunArtifact(tests);
+    const test_step = b.step("test", "Run property tests");
+    test_step.dependOn(&run_tests.step);
+
     // Check step
     const check = b.addExecutable(.{
         .name = "click-arena",
