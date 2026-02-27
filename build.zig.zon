@@ -11,6 +11,10 @@
         .spacetimedb_zig = .{
             .path = "../spacetimedb-zig",
         },
+        .zigcheck = .{
+            .url = "git+https://miniwini-1.tail08f675.ts.net/phiat/zigcheck.git#v0.2.1",
+            .hash = "zigcheck-0.2.1-fuVit2yMAwCFDLKFSoSPTQjfjI37JrxNGc8wDA16Nm9L",
+        },
     },
     .paths = .{
         "build.zig",
